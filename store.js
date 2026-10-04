@@ -53,7 +53,9 @@ class SupabaseStore {
     if (error) throw new Error(error.message.includes("Signups not allowed")
       ? "That email isn't on the team yet. Ask the owner to invite you." : error.message);
   }
-  onAuthChange(cb) { this.sb.auth.onAuthStateChange((_e, s) => cb(s?.user ?? null)); }
+  // Run the callback after Supabase's sign-in handler returns: querying the database from inside it
+  // waits on Supabase's own auth lock and hangs forever (stuck on "Loading bookings…").
+  onAuthChange(cb) { this.sb.auth.onAuthStateChange((_e, s) => { setTimeout(() => cb(s?.user ?? null), 0); }); }
   async signOut() { await this.sb.auth.signOut(); }
 
   async #all(table, order) {

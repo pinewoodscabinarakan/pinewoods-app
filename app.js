@@ -87,12 +87,15 @@ async function start() {
 }
 async function reload() {
   try {
-    [S.bookings, S.expenses] = await Promise.all([store.listBookings(), store.listExpenses()]);
+    // never spin forever: give up after 20 seconds and offer a retry
+    const timeout = new Promise((_, no) => setTimeout(() => no(new Error("The connection timed out.")), 20000));
+    [S.bookings, S.expenses] = await Promise.race([Promise.all([store.listBookings(), store.listExpenses()]), timeout]);
     S.bookings.forEach(b => { b.total = Number(b.total); b.down_payment = Number(b.down_payment); b.commission = Number(b.commission); });
     S.expenses.forEach(e => { e.amount = Number(e.amount); });
     render();
   } catch (e) {
-    app.innerHTML = `<div class="loading">Couldn't load data: ${esc(e.message)}</div>`;
+    app.innerHTML = `<div class="loading">Couldn't load your bookings. ${esc(e.message)}<br><br>
+      <button class="btn primary" onclick="location.reload()">Try again</button></div>`;
   }
 }
 function debounce(fn, ms) { let t; return () => { clearTimeout(t); t = setTimeout(fn, ms); }; }
