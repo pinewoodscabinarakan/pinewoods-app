@@ -33,7 +33,8 @@ const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())
 const parse = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
 const addDays = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return ymd(d); };
 const today = () => ymd(new Date());
-const mondayOf = s => { const d = parse(s); return addDays(s, -((d.getDay() + 6) % 7)); };
+// weeks start on Sunday
+const weekStartOf = s => addDays(s, -parse(s).getDay());
 const monthKey = s => s.slice(0, 7);
 const addMonths = (mk, n) => { const [y, m] = mk.split("-").map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
 const monthLabel = mk => { const [y, m] = mk.split("-").map(Number); return `${MONTHS[m - 1]} ${y}`; };
@@ -54,7 +55,7 @@ const sum = (list, k) => list.reduce((s, x) => s + Number(x[k] || 0), 0);
 let store;
 const S = {
   bookings: [], expenses: [],
-  tab: "home", month: monthKey(today()), week: mondayOf(today()),
+  tab: "home", month: monthKey(today()), week: weekStartOf(today()),
   cabin: "all", calCabin: "all", search: "", money: "income",
 };
 let prefs = {};
@@ -284,10 +285,10 @@ function viewCalendar() {
   return picker + (S.calCabin === "all" ? viewWeekBoard() : viewCabinMonth(CABIN[S.calCabin]));
 }
 
-// One cabin, one month: a regular month calendar, Monday first.
+// One cabin, one month: a regular month calendar, Sunday first.
 function viewCabinMonth(c) {
   const first = `${S.month}-01`, n = daysIn(S.month), t = today();
-  const lead = (parse(first).getDay() + 6) % 7;
+  const lead = parse(first).getDay();
   const idx = new Map(S.bookings.filter(b => b.cabin === c.id && monthKey(b.stay_date) === S.month).map(b => [b.stay_date, b]));
   const list = [...idx.values()].sort((a, b) => a.stay_date.localeCompare(b.stay_date));
   const cells = [];
@@ -300,7 +301,7 @@ function viewCabinMonth(c) {
   }
   const inc = income(list), due = list.filter(isDue).reduce((s, b) => s + remaining(b), 0);
   return `
-  <div class="mgrid">${["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d => `<div class="mh">${d}</div>`).join("")}${cells.join("")}</div>
+  <div class="mgrid">${DOW.map(d => `<div class="mh">${d}</div>`).join("")}${cells.join("")}</div>
   <div class="legend"><span><i class="hatch"></i>Balance due</span><span>Tap an empty day to book it</span></div>
   <div class="totals">
     <div><small>Nights booked</small><b>${list.length} of ${n}</b></div>
@@ -599,7 +600,7 @@ function bookingForm(b = null, preset = {}) {
       try {
         await store.saveBookings(rows);
         closeSheet(); toast(b ? "Booking updated" : nights > 1 ? `${nights} nights booked` : "Booking saved");
-        S.month = monthKey(rows[0].stay_date); S.week = mondayOf(rows[0].stay_date);
+        S.month = monthKey(rows[0].stay_date); S.week = weekStartOf(rows[0].stay_date);
         await reload();
       } catch (e2) {
         f.querySelector("[type=submit]").disabled = false;
@@ -663,7 +664,7 @@ app.addEventListener("click", e => {
   switch (d.act) {
     case "month": S.month = addMonths(S.month, Number(d.n)); return render();
     case "week": S.week = addDays(S.week, 7 * Number(d.n)); return render();
-    case "today": S.week = mondayOf(today()); return render();
+    case "today": S.week = weekStartOf(today()); return render();
     case "new-booking": {
       if (S.tab !== "calendar") return bookingForm();
       if (S.calCabin === "all") return bookingForm(null, { date: S.week > today() ? S.week : today() });
