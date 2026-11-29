@@ -108,10 +108,10 @@ main{max-width:760px;margin:0 auto;padding:14px 16px calc(var(--tabbar-h) + env(
 .board .cl i{width:8px;height:8px;border-radius:2px;flex:0 0 auto}
 .cell{height:52px;border-radius:8px;border:1px dashed var(--line);background:transparent;color:var(--muted);font-size:18px;padding:0;overflow:hidden}
 .cell.booked{border:0;font-size:10px;font-weight:600;padding:0 3px;white-space:nowrap;text-overflow:ellipsis}
-.st-paid{background:var(--st-paid);color:var(--st-paid-ink)}
-.st-due{background:var(--st-due);color:var(--st-due-ink)}
-.st-free{background:var(--st-free);color:var(--st-free-ink)}
-.st-pencil{background:var(--st-pencil);color:var(--ink)}
+.st-paid,.booked.st-paid{background:var(--st-paid);color:var(--st-paid-ink)}
+.st-due,.booked.st-due{background:var(--st-due);color:var(--st-due-ink)}
+.st-free,.booked.st-free{background:var(--st-free);color:var(--st-free-ink)}
+.st-pencil,.booked.st-pencil{background:var(--st-pencil);color:var(--ink)}
 .cell.booked.st-pencil,.mday.booked.st-pencil{border:1.5px dashed var(--st-pencil-line)}
 .cell.past{opacity:.55}
 .mgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
