@@ -21,7 +21,7 @@ async function supabaseClient() {
   return createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 }
 
-const BOOKING_FIELDS = ["cabin", "stay_date", "client_name", "phone", "persons", "total", "down_payment",
+const BOOKING_FIELDS = ["cabin", "stay_date", "client_name", "phone", "persons", "total", "down_payment", "pencil",
   "commission", "complimentary", "balance_collected", "commission_paid", "notes"];
 const EXPENSE_FIELDS = ["spent_on", "cabin", "category", "sub_category", "amount", "notes"];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => k in o).map(k => [k, o[k]]));

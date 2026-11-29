@@ -22,6 +22,9 @@
   --summit:#2E5A34; --sunset:#C4552D; --sunrise1:#B8860B; --sunrise2:#7A5230;
   --good:#2F6B3A; --good-bg:#DCE9D6; --due:#8A5A0B; --due-bg:#F7E6B8; --bad:#B3261E; --bad-bg:#F6DAD5;
   --free:#6B4423; --free-bg:#EEDFCB;
+  /* calendar payment status */
+  --st-paid:#2F6B3A; --st-paid-ink:#FFFFFF; --st-due:#E3A92B; --st-due-ink:#2A2410;
+  --st-pencil:#FBF6EA; --st-pencil-line:#8A7A5C; --st-free:#7A6AA8; --st-free-ink:#FFFFFF;
   --display:"Oswald","Arial Narrow",ui-sans-serif,system-ui,sans-serif;
   --serif:"Playfair Display",Georgia,serif;
   --body:"Nunito Sans",ui-sans-serif,system-ui,-apple-system,sans-serif;
@@ -35,6 +38,7 @@
   --summit:#5E9A62; --sunset:#DE7148; --sunrise1:#D9A827; --sunrise2:#B08058;
   --good:#8FCB88; --good-bg:#1F3321; --due:#EDC66E; --due-bg:#3A2F14; --bad:#F08A80; --bad-bg:#3A1E1B;
   --free:#D9B48F; --free-bg:#34281C;
+  --st-paid:#3E8B4C; --st-due:#D9A827; --st-pencil:#26291F; --st-pencil-line:#B5A47E; --st-free:#8E7CC3;
 }}
 *{box-sizing:border-box}
 html,body{height:100%}
@@ -81,6 +85,7 @@ main{max-width:760px;margin:0 auto;padding:14px 16px calc(var(--tabbar-h) + env(
 .pill.paid{background:var(--good-bg);color:var(--good)}
 .pill.due{background:var(--due-bg);color:var(--due)}
 .pill.free{background:var(--free-bg);color:var(--free)}
+.pill.pencil{background:transparent;color:var(--ink);border:1.5px dashed var(--st-pencil-line)}
 .cabin-tag{font-size:11px;font-weight:600}
 .empty{padding:18px 0;text-align:center;color:var(--muted);font-size:14px}
 
@@ -102,22 +107,26 @@ main{max-width:760px;margin:0 auto;padding:14px 16px calc(var(--tabbar-h) + env(
 .board .cl{font-size:12px;font-weight:600;display:flex;align-items:center;gap:6px;line-height:1.1}
 .board .cl i{width:8px;height:8px;border-radius:2px;flex:0 0 auto}
 .cell{height:52px;border-radius:8px;border:1px dashed var(--line);background:transparent;color:var(--muted);font-size:18px;padding:0;overflow:hidden}
-.cell.booked{border:0;color:#fff;font-size:10px;font-weight:600;padding:0 3px;white-space:nowrap;text-overflow:ellipsis}
-.cell.due{background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.28) 0 4px,transparent 4px 9px)}
+.cell.booked{border:0;font-size:10px;font-weight:600;padding:0 3px;white-space:nowrap;text-overflow:ellipsis}
+.st-paid{background:var(--st-paid);color:var(--st-paid-ink)}
+.st-due{background:var(--st-due);color:var(--st-due-ink)}
+.st-free{background:var(--st-free);color:var(--st-free-ink)}
+.st-pencil{background:var(--st-pencil);color:var(--ink)}
+.cell.booked.st-pencil,.mday.booked.st-pencil{border:1.5px dashed var(--st-pencil-line)}
 .cell.past{opacity:.55}
 .mgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
 .mgrid .mh{text-align:center;font-size:11px;color:var(--muted);font-weight:600;padding-bottom:2px}
 .mday{height:64px;border-radius:9px;border:1px dashed var(--line);background:transparent;padding:4px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;overflow:hidden;text-align:left;min-width:0}
 .mday .dn{font-family:var(--display);font-size:14px;line-height:1;color:var(--ink)}
 .mday .gn{font-size:10px;font-weight:600;line-height:1.15;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.mday.booked{border:0;color:#fff}
-.mday.booked .dn{color:#fff}
-.mday.due{background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.28) 0 4px,transparent 4px 9px)}
+.mday.booked{border:0}
+.mday.booked .dn{color:inherit}
 .mday.past{opacity:.55}
 .mday.is-today{outline:2px solid var(--focus);outline-offset:1px}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--muted);margin-top:10px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
-.legend .hatch{background:repeating-linear-gradient(135deg,var(--muted) 0 3px,transparent 3px 6px)}
+.legend i.st-pencil{border:1.5px dashed var(--st-pencil-line)}
+.statuspick{grid-template-columns:1fr 1fr}
 
 /* tables */
 .tablewrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:14px}

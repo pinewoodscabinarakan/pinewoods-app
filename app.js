@@ -45,10 +45,40 @@ const peso = n => "₱" + Number(n || 0).toLocaleString("en-PH", { maximumFracti
 const pesoK = n => n >= 1e6 ? "₱" + (n / 1e6).toFixed(2) + "M" : n >= 1e4 ? "₱" + Math.round(n / 1000) + "K" : peso(n);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const remaining = b => b.complimentary ? 0 : Math.max(Number(b.total) - Number(b.down_payment), 0);
-const isDue = b => remaining(b) > 0 && !b.balance_collected;
-const income = list => list.reduce((s, b) => s + (b.complimentary ? 0 : Number(b.total)), 0);
-const commission = list => list.reduce((s, b) => s + (b.complimentary ? 0 : Number(b.commission)), 0);
+// Back-to-back nights of the same guest in the same cabin are one stay. A stay's down payments are
+// spread over its nights in date order, so one down payment covers the whole stay.
+function annotateStays(list) {
+  const key = b => `${b.cabin}|${b.client_name}|${b.pencil ? 1 : 0}`;
+  const sorted = [...list].sort((a, b) => key(a).localeCompare(key(b)) || a.stay_date.localeCompare(b.stay_date));
+  let stay = [];
+  const flush = () => {
+    let pool = stay.reduce((s, b) => s + (b.complimentary ? 0 : Number(b.down_payment)), 0);
+    for (const b of stay) {
+      const tot = b.complimentary ? 0 : Number(b.total), paid = Math.min(pool, tot);
+      pool -= paid; b._rem = tot - paid; b._stay = stay;
+    }
+    stay = [];
+  };
+  for (const b of sorted) {
+    const prev = stay.at(-1);
+    if (prev && (key(prev) !== key(b) || addDays(prev.stay_date, 1) !== b.stay_date)) flush();
+    stay.push(b);
+  }
+  if (stay.length) flush();
+}
+const stayOf = b => b._stay || [b];
+const remaining = b => b._rem ?? (b.complimentary ? 0 : Math.max(Number(b.total) - Number(b.down_payment), 0));
+// A pencil booking holds the night (so nobody double-books it) but nothing is paid yet,
+// so it stays out of income, commission and balances until it's confirmed.
+const isDue = b => !b.pencil && remaining(b) > 0 && !b.balance_collected;
+const confirmed = list => list.filter(b => !b.pencil);
+const income = list => list.reduce((s, b) => s + (b.complimentary || b.pencil ? 0 : Number(b.total)), 0);
+const commission = list => list.reduce((s, b) => s + (b.complimentary || b.pencil ? 0 : Number(b.commission)), 0);
+// payment status, shown as the color of each booked night on the calendars
+const payStatus = b => b.pencil ? "pencil" : b.complimentary ? "free" : stayOf(b).some(isDue) ? "due" : "paid";
+const STATUS = { pencil: "Pencil booked", due: "Down payment", paid: "Fully paid", free: "Free" };
+const legend = tip => `<div class="legend">${["pencil", "due", "paid", "free"].map(k => `<span><i class="st-${k}"></i>${STATUS[k]}</span>`).join("")}</div>
+  <div class="legend">${tip}</div>`;
 const sum = (list, k) => list.reduce((s, x) => s + Number(x[k] || 0), 0);
 
 // ---------- state ----------
@@ -93,6 +123,7 @@ async function reload() {
     [S.bookings, S.expenses] = await Promise.race([Promise.all([store.listBookings(), store.listExpenses()]), timeout]);
     S.bookings.forEach(b => { b.total = Number(b.total); b.down_payment = Number(b.down_payment); b.commission = Number(b.commission); });
     S.expenses.forEach(e => { e.amount = Number(e.amount); });
+    annotateStays(S.bookings);
     render();
   } catch (e) {
     app.innerHTML = `<div class="loading">Couldn't load your bookings. ${esc(e.message)}<br><br>
@@ -222,11 +253,13 @@ function appbarContent() {
 // ---------- views ----------
 function bookingRow(b, { showCabin = false } = {}) {
   const d = parse(b.stay_date), c = CABIN[b.cabin];
-  const status = b.complimentary ? `<span class="pill free">Free</span>`
+  const status = b.pencil ? `<span class="pill pencil">✎ Pencil</span>`
+    : b.complimentary ? `<span class="pill free">Free</span>`
     : isDue(b) ? `<span class="pill due">${peso(remaining(b))} due</span>`
+    : payStatus(b) === "due" ? `<span class="pill due">Down payment</span>`
     : `<span class="pill paid">Paid</span>`;
   const sub = [showCabin ? `<span class="cabin-tag" style="color:${c.color}">${c.name}</span>` : "",
-    b.persons ? `${b.persons} pax` : "", b.complimentary ? "Complimentary" : `${peso(b.down_payment)} down`].filter(Boolean).join(" · ");
+    b.persons ? `${b.persons} pax` : "", b.pencil ? "Not paid yet" : b.complimentary ? "Complimentary" : `${peso(b.down_payment)} down`].filter(Boolean).join(" · ");
   return `<button class="row" data-booking="${b.id}">
     <div class="datechip">${d.getDate()}<small>${DOW[d.getDay()]}</small></div>
     <div><b>${esc(b.client_name)}</b><small>${sub}</small></div>
@@ -240,11 +273,12 @@ function viewHome() {
   const monthly = Array.from({ length: 12 }, (_, i) => income(S.bookings.filter(b => monthKey(b.stay_date) === `${year}-${pad(i + 1)}`)));
   const max = Math.max(...monthly, 1), sel = Number(S.month.slice(5)) - 1;
   const pts = monthly.map((v, i) => `${8 + i * (304 / 11)},${46 - v / max * 38}`);
-  const nights = inMonth.length, capacity = CABINS.length * daysIn(S.month);
+  const nights = confirmed(inMonth).length, capacity = CABINS.length * daysIn(S.month);
   const t = today();
   const due = S.bookings.filter(b => isDue(b) && b.stay_date >= addDays(t, -14)).sort((a, b) => a.stay_date.localeCompare(b.stay_date));
   const next = S.bookings.filter(b => b.stay_date >= t).sort((a, b) => a.stay_date.localeCompare(b.stay_date)).slice(0, 6);
-  const byCabin = CABINS.map(c => { const l = inMonth.filter(b => b.cabin === c.id); return { c, nights: l.length, inc: income(l), com: commission(l) }; })
+  const pencils = S.bookings.filter(b => b.pencil && b.stay_date >= t).sort((a, b) => a.stay_date.localeCompare(b.stay_date));
+  const byCabin = CABINS.map(c => { const l = inMonth.filter(b => b.cabin === c.id); return { c, nights: confirmed(l).length, inc: income(l), com: commission(l) }; })
     .sort((a, b) => b.inc - a.inc);
 
   return `
@@ -265,6 +299,9 @@ function viewHome() {
 
   <div class="section-label"><span>Balance due</span><span>${due.length ? peso(due.reduce((s, b) => s + remaining(b), 0)) : ""}</span></div>
   <div class="card">${due.length ? due.map(b => bookingRow(b, { showCabin: true })).join("") : `<div class="empty">Every guest is paid up.</div>`}</div>
+
+  ${pencils.length ? `<div class="section-label"><span>Pencil bookings · follow up</span><span>${pencils.length}</span></div>
+  <div class="card">${pencils.map(b => bookingRow(b, { showCabin: true })).join("")}</div>` : ""}
 
   <div class="section-label"><span>Next check-ins</span></div>
   <div class="card">${next.length ? next.map(b => bookingRow(b, { showCabin: true })).join("") : `<div class="empty">No upcoming bookings yet.</div>`}</div>
@@ -296,15 +333,15 @@ function viewCabinMonth(c) {
   for (let day = 1; day <= n; day++) {
     const d = `${S.month}-${pad(day)}`, b = idx.get(d), cls = `${d < t ? "past" : ""} ${d === t ? "is-today" : ""}`;
     cells.push(b
-      ? `<button class="mday booked ${isDue(b) ? "due" : ""} ${cls}" style="background-color:${c.color}" data-booking="${b.id}" aria-label="${esc(b.client_name)}, ${shortDate(d)}"><span class="dn">${day}</span><span class="gn">${esc(b.client_name)}</span></button>`
+      ? `<button class="mday booked st-${payStatus(b)} ${cls}" data-booking="${b.id}" aria-label="${esc(b.client_name)}, ${STATUS[payStatus(b)]}, ${shortDate(d)}"><span class="dn">${day}</span><span class="gn">${b.pencil ? "✎ " : ""}${esc(b.client_name)}</span></button>`
       : `<button class="mday ${cls}" data-add="${c.id}|${d}" aria-label="Book ${c.name} on ${shortDate(d)}"><span class="dn">${day}</span></button>`);
   }
   const inc = income(list), due = list.filter(isDue).reduce((s, b) => s + remaining(b), 0);
   return `
   <div class="mgrid">${DOW.map(d => `<div class="mh">${d}</div>`).join("")}${cells.join("")}</div>
-  <div class="legend"><span><i class="hatch"></i>Balance due</span><span>Tap an empty day to book it</span></div>
+  ${legend("Tap an empty day to book it")}
   <div class="totals">
-    <div><small>Nights booked</small><b>${list.length} of ${n}</b></div>
+    <div><small>Nights booked</small><b>${confirmed(list).length} of ${n}</b></div>
     <div><small>Income</small><b>${pesoK(inc)}</b></div>
     <div><small>Still due</small><b>${pesoK(due)}</b></div>
   </div>
@@ -327,11 +364,10 @@ function viewWeekBoard() {
       ${days.map(d => {
         const b = idx.get(c.id + d);
         if (!b) return `<button class="cell ${d < t ? "past" : ""}" data-add="${c.id}|${d}" aria-label="Book ${c.name} on ${shortDate(d)}">+</button>`;
-        return `<button class="cell booked ${isDue(b) ? "due" : ""} ${d < t ? "past" : ""}" style="background-color:${c.color}" data-booking="${b.id}" aria-label="${esc(b.client_name)}, ${c.name}, ${shortDate(d)}">${esc(b.client_name.split(" ")[0])}</button>`;
+        return `<button class="cell booked st-${payStatus(b)} ${d < t ? "past" : ""}" data-booking="${b.id}" aria-label="${esc(b.client_name)}, ${c.name}, ${STATUS[payStatus(b)]}, ${shortDate(d)}">${esc(b.client_name.split(" ")[0])}</button>`;
       }).join("")}`).join("")}
   </div>
-  <div class="legend"><span><i class="hatch"></i>Balance due</span><span>Tap an empty night to book it</span>
-    <button class="chip" data-act="today" style="margin-left:auto">This week</button></div>
+  ${legend(`<span>Tap an empty night to book it</span><button class="chip" data-act="today" style="margin-left:auto">This week</button>`)}
 
   <div class="section-label"><span>This week</span><span>${free} open night${free === 1 ? "" : "s"}</span></div>
   <div class="card">${week.length ? week.map(b => bookingRow(b, { showCabin: true })).join("") : `<div class="empty">Nothing booked this week.</div>`}</div>`;
@@ -497,8 +533,12 @@ function toast(msg) {
 
 function showBooking(id) {
   const b = S.bookings.find(x => x.id === id); if (!b) return;
+  const stay = [...stayOf(b)].sort((x, y) => x.stay_date.localeCompare(y.stay_date));
+  const stayTotal = stay.reduce((t, n) => t + (n.complimentary ? 0 : Number(n.total)), 0);
+  const stayPaid = stay.reduce((t, n) => t + Number(n.down_payment), 0);
+  const stayDue = stay.filter(isDue).reduce((t, n) => t + remaining(n), 0);
   const c = CABIN[b.cabin];
-  const status = b.complimentary ? `<span class="pill free">Complimentary</span>` : isDue(b) ? `<span class="pill due">Balance due</span>` : `<span class="pill paid">Paid</span>`;
+  const status = b.pencil ? `<span class="pill pencil">✎ Pencil booked · not paid yet</span>` : b.complimentary ? `<span class="pill free">Complimentary</span>` : payStatus(b) === "due" ? `<span class="pill due">Down payment · balance due</span>` : `<span class="pill paid">Fully paid</span>`;
   openSheet(`
     ${status}
     <h2>${esc(b.client_name)}</h2>
@@ -507,23 +547,36 @@ function showBooking(id) {
     <div class="kv"><span>Total</span><b class="num">${peso(b.complimentary ? 0 : b.total)}</b></div>
     <div class="kv"><span>Down payment</span><span class="num">${peso(b.down_payment)}</span></div>
     <div class="kv"><span>Remaining</span><b class="num" style="${isDue(b) ? "color:var(--due)" : ""}">${b.balance_collected && remaining(b) ? `${peso(remaining(b))} · collected` : peso(remaining(b))}</b></div>
+    ${stay.length > 1 ? `<div class="kv"><span>Whole stay</span><span class="num">${stay.length} nights · ${shortDate(stay[0].stay_date)} – ${shortDate(stay.at(-1).stay_date)}</span></div>
+    <div class="kv"><span>Stay total · paid</span><span class="num">${peso(stayTotal)} · ${peso(stayPaid)}</span></div>
+    ${!b.pencil ? `<div class="kv"><span>Stay balance due</span><b class="num" style="${stayDue ? "color:var(--due)" : ""}">${peso(stayDue)}</b></div>` : ""}` : ""}
     <div class="kv"><span>Commission</span><span class="num">${peso(b.commission)} · ${b.commission_paid ? "paid out" : "not paid out"}</span></div>
     ${b.notes ? `<div class="kv"><span>Notes</span><span>${esc(b.notes)}</span></div>` : ""}
     <div class="actions">
-      ${remaining(b) ? `<button class="btn ${isDue(b) ? "accent" : ""}" data-sheet="toggle-collected">${isDue(b) ? "Mark balance collected" : "Undo balance collected"}</button>` : ""}
-      ${b.commission ? `<button class="btn" data-sheet="toggle-commission">${b.commission_paid ? "Undo commission paid" : "Mark commission paid"}</button>` : ""}
+      ${b.pencil ? `<button class="btn accent wide" data-sheet="confirm">Confirm booking${stay.length > 1 ? ` (all ${stay.length} nights)` : ""}</button>` : ""}
+      ${!b.pencil && stay.some(n => remaining(n)) ? `<button class="btn ${stayDue ? "accent" : ""}" data-sheet="toggle-collected">${stayDue ? `Mark fully paid${stay.length > 1 ? " (whole stay)" : ""}` : "Undo fully paid"}</button>` : ""}
+      ${b.commission && !b.pencil ? `<button class="btn" data-sheet="toggle-commission">${b.commission_paid ? "Undo commission paid" : "Mark commission paid"}</button>` : ""}
       <button class="btn primary" data-sheet="edit">Edit</button>
-      <button class="btn danger" data-sheet="delete">Delete</button>
+      <button class="btn danger" data-sheet="delete">${b.pencil ? `Cancel pencil${stay.length > 1 ? ` (${stay.length} nights)` : ""}` : "Delete"}</button>
     </div>`, el => {
     el.addEventListener("click", async e => {
       const act = e.target.closest("[data-sheet]")?.dataset.sheet; if (!act) return;
       if (act === "edit") return bookingForm(b);
+      // the down payment goes on the first night; the other nights are confirmed with it
+      if (act === "confirm") return bookingForm({ ...stay[0], pencil: false, _confirming: true, _rest: stay.slice(1) });
       if (act === "delete") {
-        e.target.outerHTML = `<button class="btn danger" data-sheet="confirm-delete">Tap again to delete</button>`; return;
+        e.target.outerHTML = `<button class="btn danger" data-sheet="confirm-delete">Tap again to ${b.pencil ? "cancel" : "delete"}</button>`; return;
       }
-      if (act === "confirm-delete") { await guarded(() => store.deleteBooking(b.id), "Booking deleted"); return; }
-      const patch = act === "toggle-collected" ? { balance_collected: !b.balance_collected } : { commission_paid: !b.commission_paid };
-      await guarded(() => store.saveBookings([{ ...b, ...patch }]), "Saved");
+      if (act === "confirm-delete") {
+        await guarded(async () => { for (const n of stay) await store.deleteBooking(n.id); }, b.pencil ? "Pencil booking cancelled" : "Booking deleted");
+        return;
+      }
+      if (act === "toggle-collected") {
+        const collected = stayDue > 0;
+        await guarded(() => store.saveBookings(stay.map(n => ({ ...n, balance_collected: collected }))), collected ? "Marked fully paid" : "Saved");
+        return;
+      }
+      await guarded(() => store.saveBookings([{ ...b, commission_paid: !b.commission_paid }]), "Saved");
     });
   });
 }
@@ -535,10 +588,16 @@ async function guarded(fn, okMsg) {
 
 function bookingForm(b = null, preset = {}) {
   const v = b ?? { cabin: preset.cabin ?? "summit", stay_date: preset.date ?? today(), client_name: "", phone: "", persons: "",
-    total: "", down_payment: "", complimentary: false, notes: "" };
+    total: "", down_payment: "", complimentary: false, pencil: false, notes: "" };
   openSheet(`
-    <h2>${b ? "Edit booking" : "New booking"}</h2>
+    <h2>${b?._confirming ? "Confirm booking" : b ? "Edit booking" : "New booking"}</h2>
+    ${b?._rest?.length ? `<p class="muted" style="margin:0 0 4px;font-size:13.5px">Confirms all ${b._rest.length + 1} nights (${shortDate(b.stay_date)} – ${shortDate(b._rest.at(-1).stay_date)}). Enter the down payment for the stay.</p>` : ""}
     <form id="bf" novalidate>
+      <label>Status</label>
+      <div class="cabinpick statuspick">
+        <label><input type="radio" name="pencil" value="1" ${v.pencil ? "checked" : ""}><span>✎ Pencil booking</span></label>
+        <label><input type="radio" name="pencil" value="0" ${v.pencil ? "" : "checked"}><span>Confirmed</span></label>
+      </div>
       <label>Cabin</label>
       <div class="cabinpick">${CABINS.map(c => `<label><input type="radio" name="cabin" value="${c.id}" ${v.cabin === c.id ? "checked" : ""}><span>${c.name}</span></label>`).join("")}</div>
       <div class="grid2">
@@ -566,6 +625,13 @@ function bookingForm(b = null, preset = {}) {
     const val = () => Object.fromEntries(new FormData(f));
     const calc = () => {
       const x = val(), comp = f.complimentary.checked, nights = b ? 1 : Math.max(1, Number(x.nights) || 1);
+      const pencil = x.pencil === "1";
+      // a pencil booking has no payment yet
+      f.down_payment.disabled = pencil;
+      if (pencil) {
+        el.querySelector("#bf-calc").innerHTML = `<div><span>Holds ${nights > 1 ? `these ${nights} nights` : "this night"} so no one else books it. Not counted in income or commission until you confirm it.</span></div>`;
+        return;
+      }
       const tot = comp ? 0 : Number(x.total) || 0, down = Number(x.down_payment) || 0;
       el.querySelector("#bf-calc").innerHTML = `
         <div><span>Remaining${nights > 1 ? " (first night)" : ""}</span><b class="num">${peso(Math.max(tot - down, 0))}</b></div>
@@ -583,7 +649,7 @@ function bookingForm(b = null, preset = {}) {
       const fail = m => { err.innerHTML = `<div class="error">${esc(m)}</div>`; };
       if (!x.client_name.trim()) return fail("Enter the client's name.");
       if (!x.stay_date) return fail("Pick the night of the stay.");
-      const comp = f.complimentary.checked;
+      const comp = f.complimentary.checked, pencil = x.pencil === "1";
       if (!comp && !(Number(x.total) > 0)) return fail("Enter the total per night, or tick Complimentary.");
       const nights = b ? 1 : Math.min(30, Math.max(1, Number(x.nights) || 1));
       const rows = Array.from({ length: nights }, (_, i) => ({
@@ -591,15 +657,17 @@ function bookingForm(b = null, preset = {}) {
         cabin: x.cabin, stay_date: addDays(x.stay_date, i), client_name: x.client_name.trim(), phone: x.phone.trim(),
         persons: x.persons ? Number(x.persons) : null, total: comp ? 0 : Number(x.total),
         // the down payment is recorded against the first night only
-        down_payment: i === 0 ? Number(x.down_payment) || 0 : 0,
-        commission: comp ? 0 : CABIN[x.cabin].commission, complimentary: comp, notes: x.notes.trim(),
+        down_payment: i === 0 && !pencil ? Number(x.down_payment) || 0 : 0,
+        commission: comp ? 0 : CABIN[x.cabin].commission, complimentary: comp, pencil, notes: x.notes.trim(),
       }));
       const clashes = rows.map(r => S.bookings.find(o => o.cabin === r.cabin && o.stay_date === r.stay_date && o.id !== b?.id)).filter(Boolean);
       if (clashes.length) return fail(`${CABIN[x.cabin].name} is already booked on ${clashes.map(c => `${shortDate(c.stay_date)} (${c.client_name})`).join(", ")}.`);
       f.querySelector("[type=submit]").disabled = true;
       try {
+        // confirming a multi-night pencil stay confirms its other nights too
+        if (b?._rest?.length && !pencil) rows.push(...b._rest.map(o => ({ ...o, pencil: false })));
         await store.saveBookings(rows);
-        closeSheet(); toast(b ? "Booking updated" : nights > 1 ? `${nights} nights booked` : "Booking saved");
+        closeSheet(); toast(pencil ? (nights > 1 ? `${nights} nights pencil booked` : "Pencil booking saved") : b?._confirming ? "Booking confirmed" : b ? "Booking updated" : nights > 1 ? `${nights} nights booked` : "Booking saved");
         S.month = monthKey(rows[0].stay_date); S.week = weekStartOf(rows[0].stay_date);
         await reload();
       } catch (e2) {
